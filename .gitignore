@@ -46,3 +46,6 @@ desktop.ini
 # 大模型缓存
 .cache/
 tensorrt_engine_cache/tab_g_config_*.json 
+
+# 忽略所有 Excel 文件
+*.xlsx
