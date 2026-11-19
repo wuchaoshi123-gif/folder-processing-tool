@@ -14,11 +14,16 @@ class FEditMixin:
     def _update_edit_scope(self):
         n = len(self._all_rows)
         self.edit_scope_var.set(f"影响范围: {n:,} 条 (当前查询结果)")
+
+        # 更新二次翻译的作用域
         if hasattr(self, "retrans_scope_var"):
-            has_en = sum(1 for r in self._all_rows
-                         if (r.get("englishname") or "").strip())
-            self.retrans_scope_var.set(
-                f"影响范围: {n:,} 条, 其中有英文名 {has_en:,} 条")
+            has_en = sum(1 for r in self._all_rows if (r.get("englishname") or "").strip())
+            self.retrans_scope_var.set(f"影响范围: {n:,} 条, 有英文名 {has_en:,} 条")
+
+        # ★ 更新合规审查的作用域
+        if hasattr(self, "audit_scope_var"):
+            has_ru = sum(1 for r in self._all_rows if (r.get("rufanyi") or "").strip())
+            self.audit_scope_var.set(f"影响范围: {n:,} 条, 有俄语名 {has_ru:,} 条")
 
     def _get_edit_params(self):
         field_str = self.edit_field_var.get()

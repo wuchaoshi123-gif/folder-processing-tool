@@ -33,9 +33,11 @@ from .f_edit import FEditMixin
 from .f_retrans import FRetransMixin
 from .f_context import FContextMixin
 
+from .f_audit import FAuditMixin
+
 
 class TabF(FXlsxMixin, FQueryMixin, FEditMixin, FRetransMixin,
-           FContextMixin, BaseTab):
+           FContextMixin, FAuditMixin, BaseTab):
     TAB_NAME = "F 整理数据"
     TAB_KEY = "F"
 
@@ -335,64 +337,65 @@ class TabF(FXlsxMixin, FQueryMixin, FEditMixin, FRetransMixin,
                    command=self._preview_batch_edit).pack(side="right", padx=4)
 
     def _build_section_retranslate(self, parent, row=1, column=1):
-        """二次翻译面板（2×2 田字格 · 下右）"""
-        retrans_frame = ttk.LabelFrame(
-            parent,
-            text=" 二次翻译（英文→俄语） ",
-            padding=6)
-        retrans_frame.grid(row=row, column=column,
-                           sticky="nsew", padx=(4, 0), pady=(4, 0))
+        """二次翻译面板 + 右侧合规审查（2×2 田字格 · 下右）"""
+        # 用一个容器把原本的一个格子分成左右两半
+        container = ttk.Frame(parent)
+        container.grid(row=row, column=column, sticky="nsew", padx=(4, 0), pady=(4, 0))
+        container.columnconfigure(0, weight=1, uniform="retrans_col")
+        container.columnconfigure(1, weight=1, uniform="retrans_col")
 
-        ttk.Label(retrans_frame,
-                  text="用途: 提取筛选结果的【英文名】，重新翻译成俄语，"
-                       "覆盖原有【俄语翻译】字段。",
-                  foreground="#666",
-                  font=("", 9),
-                  wraplength=500,
-                  justify="left").pack(anchor="w", pady=(0, 4))
+        # ================= 左侧：二次翻译 =================
+        retrans_frame = ttk.LabelFrame(container, text=" 二次翻译（英→俄） ", padding=6)
+        retrans_frame.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
 
-        r1 = ttk.Frame(retrans_frame)
+        ttk.Label(retrans_frame, text="用途: 提取英文名，重新翻译成俄语覆盖原字段。",
+                  foreground="#666", font=("", 9), wraplength=300, justify="left").pack(anchor="w", pady=(0, 4))
+
+        r1 = ttk.Frame(retrans_frame);
         r1.pack(fill="x", pady=2)
-
-        ttk.Label(r1, text="翻译模式:").pack(side="left")
+        ttk.Label(r1, text="模式:").pack(side="left")
         self.retrans_mode_var = tk.StringVar(value="sentence")
-        ttk.Radiobutton(r1, text="整句翻译",
-                        variable=self.retrans_mode_var,
-                        value="sentence").pack(side="left", padx=4)
-        ttk.Radiobutton(r1, text="逐词翻译(保留品牌)",
-                        variable=self.retrans_mode_var,
-                        value="word").pack(side="left", padx=4)
+        ttk.Radiobutton(r1, text="整句", variable=self.retrans_mode_var, value="sentence").pack(side="left", padx=4)
+        ttk.Radiobutton(r1, text="逐词", variable=self.retrans_mode_var, value="word").pack(side="left", padx=4)
 
-        r1b = ttk.Frame(retrans_frame)
+        r1b = ttk.Frame(retrans_frame);
         r1b.pack(fill="x", pady=2)
-
         ttk.Label(r1b, text="并发:").pack(side="left")
         self.retrans_workers_var = tk.StringVar(value="8")
-        ttk.Spinbox(r1b, from_=1, to=32,
-                    textvariable=self.retrans_workers_var,
-                    width=5).pack(side="left", padx=4)
-
-        ttk.Label(r1b, text="批次:").pack(side="left", padx=(8, 0))
+        ttk.Spinbox(r1b, from_=1, to=32, textvariable=self.retrans_workers_var, width=4).pack(side="left", padx=2)
+        ttk.Label(r1b, text="批次:").pack(side="left", padx=(4, 0))
         self.retrans_batch_var = tk.StringVar(value="20")
-        ttk.Spinbox(r1b, from_=5, to=50,
-                    textvariable=self.retrans_batch_var,
-                    width=5).pack(side="left", padx=4)
+        ttk.Spinbox(r1b, from_=5, to=50, textvariable=self.retrans_batch_var, width=4).pack(side="left", padx=2)
 
         self.retrans_save_report_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(r1b, text="保存翻译对照报告 (xlsx)",
-                        variable=self.retrans_save_report_var).pack(
-            side="left", padx=(12, 0))
+        ttk.Checkbutton(retrans_frame, text="保存报告", variable=self.retrans_save_report_var).pack(anchor="w", pady=2)
 
-        r2 = ttk.Frame(retrans_frame)
+        r2 = ttk.Frame(retrans_frame);
         r2.pack(fill="x", pady=(6, 0))
+        self.retrans_scope_var = tk.StringVar(value="影响范围: 0 条")
+        ttk.Label(r2, textvariable=self.retrans_scope_var, foreground="#804000", font=("Consolas", 9, "bold")).pack(
+            side="left")
+        ttk.Button(r2, text="🌐 预览", width=10, command=self._preview_retranslate).pack(side="right")
 
-        self.retrans_scope_var = tk.StringVar(value="影响范围: 0 条 (请先查询)")
-        ttk.Label(r2, textvariable=self.retrans_scope_var,
-                  foreground="#804000",
-                  font=("Consolas", 9, "bold")).pack(side="left")
+        # ================= 右侧：合规审查（新增） =================
+        audit_frame = ttk.LabelFrame(container, text=" ⚖️ 俄语名称合规审查 (AI) ", padding=6)
+        audit_frame.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
 
-        ttk.Button(r2, text="🌐 预览二次翻译", width=20,
-                   command=self._preview_retranslate).pack(side="right", padx=4)
+        ttk.Label(audit_frame, text="用途: 调用 DeepSeek API 清洗名称中的尺码、违禁词、多余符号。",
+                  foreground="#666", font=("", 9), wraplength=300, justify="left").pack(anchor="w", pady=(0, 4))
+
+        ar1 = ttk.Frame(audit_frame);
+        ar1.pack(fill="x", pady=2)
+        ttk.Label(ar1, text="最大处理数:").pack(side="left")
+        self.audit_limit_var = tk.StringVar(value="200")
+        ttk.Spinbox(ar1, from_=10, to=5000, textvariable=self.audit_limit_var, width=6).pack(side="left", padx=4)
+
+        ar2 = ttk.Frame(audit_frame);
+        ar2.pack(fill="x", pady=(6, 0))
+        self.audit_scope_var = tk.StringVar(value="影响范围: 0 条")
+        ttk.Label(ar2, textvariable=self.audit_scope_var, foreground="#804000", font=("Consolas", 9, "bold")).pack(
+            side="left")
+        ttk.Button(ar2, text="⚖️ 合规审查", width=12, command=self._start_audit).pack(side="right")
 
     def _build_section_similarity(self, parent, row=1, column=0):
         """相似度筛选面板（2×2 田字格 · 下左）"""
