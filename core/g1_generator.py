@@ -61,7 +61,7 @@ DEFAULT_G1_CONFIG = {
         ["Image #4", "IMAGE_4"],
         ["Image #5", "IMAGE_5"],
         ["Image #6", "IMAGE_6"],
-        ["Description (Russian)", "DESC_HTML"],  # 已恢复合并后的 DESC_HTML 变量
+        ["Description (Russian)", "DESC_HTML"],
         ["Discounted price, CNY", "calc_price(CHUPRICE)"],
         ["Price, CNY*", "Discounted_price_CNY*3"],
         ["组成", "brand_or_empty(BANDS)"],
@@ -69,11 +69,11 @@ DEFAULT_G1_CONFIG = {
     "fields_b": [
         ["SKU ID", "SKU_ID"],
         ["Size", "SIZE"],
+        ["Color", "Multi"],  # 默认单色
     ],
     "fields_c": [
         ["物品", "板鞋"],
         ["说明书", "Для защиты обуви Наша упаковка удалила коробку для обуви"],
-        ["颜色", "Multi"],
         ["每包装数量", "1"],
     ],
 }
@@ -124,7 +124,8 @@ def _add_safe_aliases(scope):
 # ============================================================
 def _is_number(s):
     try:
-        float(s); return True
+        float(s);
+        return True
     except:
         return False
 
@@ -142,7 +143,7 @@ def _truncate_by_word(text, max_len):
     for w in words:
         add = len(w) + (1 if result else 0)
         if cur_len + add > max_len: break
-        result.append(w);
+        result.append(w)
         cur_len += add
     return " ".join(result) if result else text[:max_len]
 
@@ -198,21 +199,83 @@ def make_price_calculator(profit_rate, discount, platform_fee, freight_min, frei
 
 
 # ============================================================
-#  速卖通图片与 HTML 拼接
+#  生成产品行
 # ============================================================
-def process_ae_images(web_url, bandsizechart, config):
+# core/g1_generator.py 里的 generate_product_rows 函数
+
+def generate_product_rows(p, config, keywords, errors=None):
+    on_error = (errors.append if errors is not None else None)
+
+    rufanyi = p.get("rufanyi", "") or ""
+    englishname = p.get("englishname", "") or ""
+    chuprice = p.get("chuprice") or 0
+    web_url = p.get("web_url", "") or ""
+    bandsizechart = p.get("bandsizechart", "") or ""
+    shoessize = p.get("shoessize", "") or ""
+    bands = p.get("bands", "") or ""
+
+    calc_price = make_price_calculator(
+        float(config.get("profit_rate", 1.10)), float(config.get("discount", 0.75)),
+        float(config.get("platform_fee", 0.17)), int(config.get("freight_min", 66)),
+        int(config.get("freight_max", 99))
+    )
+
+    # 1. 判断是否多色
+    is_multi_color = "\n\n" in web_url
+
+    # 提取所有 URL (多色产品按 \n\n 分离，单色产品按 \n 分离)
+    if is_multi_color:
+        # 多色：每个 block 只有一张图
+        color_blocks = [u.strip() for u in web_url.split("\n\n") if u.strip()]
+    else:
+        # 单色：可能有多个副图
+        color_blocks = [[u.strip() for u in web_url.split("\n") if u.strip()]]
+
+    # 动态读取 B 组配置的颜色池
+    color_pool_str = ""
+    for col, expr in config.get("fields_b", []):
+        if col.lower() == "color":
+            color_pool_str = expr.strip()
+            break
+
+    if not color_pool_str:
+        color_pool_str = "Multi"
+
+    color_pool = [c.strip() for c in color_pool_str.split(",") if c.strip()]
+    if not color_pool:
+        color_pool = ["Multi"]
+
+    sizes = split_sizes(shoessize) or [""]
+
+    # 变体数量限制 (最多 255)
+    max_colors_allowed = 255 // len(sizes) if sizes else 255
+    if max_colors_allowed < 1: max_colors_allowed = 1
+
+    if is_multi_color:
+        allowed_colors = color_pool[:max_colors_allowed]
+        actual_colors = min(len(color_blocks), len(allowed_colors))
+        color_blocks = color_blocks[:actual_colors]
+    else:
+        actual_colors = 1
+
+    # 处理全量图片池 (用于副图随机)
     suffix = (config.get("img_suffix") or "").strip()
     first_name = (config.get("first_img") or "1.jpg").strip().lower()
 
-    urls = [u.strip() for u in (web_url or "").split("\n") if u.strip()]
-    if suffix: urls = [(u if "?" in u else u + suffix) for u in urls]
+    def add_suffix(url):
+        if not suffix or "?" in url: return url
+        return url + suffix
 
-    size_chart = (bandsizechart or "").strip()
-    if size_chart and suffix:
-        size_chart = size_chart if "?" in size_chart else size_chart + suffix
+    # ★ 逻辑核心：将所有图片展平处理
+    if is_multi_color:
+        # 多色：把每个颜色的那唯一一张图都提取出来
+        all_urls = [add_suffix(b) for b in color_blocks]
+    else:
+        # 单色：把一组图都展平
+        all_urls = [add_suffix(u) for u in color_blocks[0]]
 
     main_img, others = None, []
-    for u in urls:
+    for u in all_urls:
         fname = u.split("?")[0].split("/")[-1].lower()
         if fname == first_name and main_img is None:
             main_img = u
@@ -232,91 +295,103 @@ def process_ae_images(web_url, bandsizechart, config):
     img3 = others[1] if len(others) > 1 else ""
     img4 = others[2] if len(others) > 2 else ""
     img5 = others[3] if len(others) > 3 else ""
-    img6 = size_chart
 
-    # 拼接图片部分的 HTML
-    all_imgs_for_html = list(urls)
+    img6 = bandsizechart
+    if img6 and suffix and "?" not in img6:
+        img6 += suffix
+
+    # 生成 HTML 描述 (打乱全量图片 + 尺码表置底)
+    all_imgs_for_html = list(all_urls)
     random.shuffle(all_imgs_for_html)
-    if size_chart: all_imgs_for_html.append(size_chart)
-
-    images_html = ""
+    if bandsizechart: all_imgs_for_html.append(bandsizechart)
+    html = config.get("desc_html_prefix", "")
     for u in all_imgs_for_html:
-        images_html += f'\n<p><img src="{u}"></p>'
+        html += f'\n<p><img src="{u}"></p>'
 
-    # 将自定义文字和图片 HTML 拼接
-    html_prefix = config.get("desc_html_prefix", "")
-    desc_html = html_prefix + images_html
-
-    return main_img or "", img2, img3, img4, img5, img6, desc_html, images_html
-
-
-# ============================================================
-#  生成产品行
-# ============================================================
-def generate_product_rows(p, config, keywords, errors=None):
-    on_error = (errors.append if errors is not None else None)
-
-    rufanyi = p.get("rufanyi", "") or ""
-    englishname = p.get("englishname", "") or ""
-    chuprice = p.get("chuprice") or 0
-    web_url = p.get("web_url", "") or ""
-    bandsizechart = p.get("bandsizechart", "") or ""
-    shoessize = p.get("shoessize", "") or ""
-    bands = p.get("bands", "") or ""
-
-    calc_price = make_price_calculator(
-        float(config.get("profit_rate", 1.10)), float(config.get("discount", 0.75)),
-        float(config.get("platform_fee", 0.17)), int(config.get("freight_min", 66)),
-        int(config.get("freight_max", 99))
-    )
-
-    main_img, img2, img3, img4, img5, img6, desc_html, images_html = process_ae_images(web_url, bandsizechart, config)
-
+    # 生成固定名称/关键词
     keyword = random.choice(keywords) if keywords else ""
-    name_ru, name_en = build_names(rufanyi, englishname, keyword, config.get("keyword_pos", "random"),
-                                   int(config.get("name_max_len_ru") or 255), int(config.get("name_max_len_en") or 128))
-
+    name_ru, name_en = build_names(
+        rufanyi, englishname, keyword,
+        config.get("keyword_pos", "random"),
+        int(config.get("name_max_len_ru") or 255),
+        int(config.get("name_max_len_en") or 128)
+    )
     group_id = (datetime.now().strftime("%y%m%d") + "".join(random.choices("0123456789", k=11)))
 
-    a_scope = {
-        "RUFANYI": rufanyi, "ENGLISHNAME": englishname, "CHUPRICE": chuprice,
-        "WEBURL": web_url, "BANDSIZECHART": bandsizechart, "SHOESSIZE": shoessize,
-        "BANDS": bands, "KEYWORD": keyword, "GROUP": group_id,
-        "NAME_RU": name_ru, "NAME_EN": name_en,
-        "MAIN_IMAGE": main_img, "IMAGE_2": img2, "IMAGE_3": img3,
-        "IMAGE_4": img4, "IMAGE_5": img5, "IMAGE_6": img6,
-        "DESC_HTML": desc_html,
-        "HTML_PREFIX": config.get("desc_html_prefix", ""),
-        "IMAGES_HTML": images_html,
-        "calc_price": calc_price,
-    }
+    sku_counter = 0
+    all_rows = []
 
-    a_fields = {}
-    for col, expr in config.get("fields_a", []):
-        scope = _add_safe_aliases({**a_scope, **a_fields})
-        a_fields[col] = _eval_with_scope(expr, scope, on_error)
+    # 准备循环的颜色列表
+    if is_multi_color:
+        loop_blocks = color_blocks  # 每个元素是一张图的 url 字符串
+    else:
+        loop_blocks = [all_urls]  # 整体作为一个 block
 
-    sizes = split_sizes(shoessize) or [""]
-    rows = []
-    for idx, size in enumerate(sizes, start=1):
-        size_int = int(float(size)) if _is_number(size) and float(size).is_integer() else (
-            float(size) if _is_number(size) else None)
-        b_scope = {
-            **a_scope, **a_fields, "SIZE": size, "SIZE_INT": size_int,
-            "SKU_ID": f"{group_id}-{idx}",
+    for c_idx, block in enumerate(loop_blocks):
+        # 确定当前变体图 (Variation Image)
+        variation_image = ""
+        if is_multi_color:
+            # 多色时，block 就是单张图的 url
+            variation_image = block
+        else:
+            # 单色时，填最前面的那张图（或者留空，看平台要求，通常单色单图不需要）
+            variation_image = ""
+
+            # 确定当前 Color 名称
+        if not is_multi_color:
+            this_color = color_pool[0] if color_pool else "Multi"
+        else:
+            this_color = color_pool[c_idx] if c_idx < len(color_pool) else "Multi"
+
+        a_scope = {
+            "RUFANYI": rufanyi, "ENGLISHNAME": englishname, "CHUPRICE": chuprice,
+            "WEBURL": web_url, "BANDSIZECHART": bandsizechart, "SHOESSIZE": shoessize,
+            "BANDS": bands, "KEYWORD": keyword, "GROUP": group_id,
+            "NAME_RU": name_ru, "NAME_EN": name_en,
+            "MAIN_IMAGE": main_img or "", "IMAGE_2": img2, "IMAGE_3": img3,
+            "IMAGE_4": img4, "IMAGE_5": img5, "IMAGE_6": img6,
+            "DESC_HTML": html, "HTML_PREFIX": config.get("desc_html_prefix", ""),
+            "IMAGES_HTML": html, "calc_price": calc_price,
+            "COLOR": this_color,
+            "VARIATION_IMAGE": variation_image,  # ★ 注入变体图
         }
 
-        b_fields = {}
-        for col, expr in config.get("fields_b", []):
-            scope = _add_safe_aliases({**b_scope, **b_fields})
-            b_fields[col] = _eval_with_scope(expr, scope, on_error)
+        a_fields = {}
+        for col, expr in config.get("fields_a", []):
+            scope = _add_safe_aliases({**a_scope, **a_fields})
+            a_fields[col] = _eval_with_scope(expr, scope, on_error)
 
-        row = {**a_fields, **b_fields}
-        for col, val in config.get("fields_c", []):
-            row[col] = val
-        rows.append(row)
+        # 遍历该配色对应的所有尺码
+        for size in sizes:
+            sku_counter += 1
+            if _is_number(size):
+                f = float(size)
+                size_int = int(f) if f == int(f) else f
+            else:
+                size_int = None
 
-    return rows
+            b_scope = {
+                **a_scope, **a_fields,
+                "SIZE": size,
+                "SIZE_INT": size_int,
+                "SKU_ID": f"{group_id}-{sku_counter}",
+            }
+
+            b_fields = {}
+            for col, expr in config.get("fields_b", []):
+                # 如果是 Color 列，直接使用代码里分配好的 this_color，忽略 eval
+                if col.lower() == "color":
+                    b_fields[col] = this_color
+                else:
+                    scope = _add_safe_aliases({**b_scope, **b_fields})
+                    b_fields[col] = _eval_with_scope(expr, scope, on_error)
+
+            row = {**a_fields, **b_fields}
+            for col, val in config.get("fields_c", []):
+                row[col] = val
+            all_rows.append(row)
+
+    return all_rows
 
 
 # ============================================================
@@ -325,7 +400,6 @@ def generate_product_rows(p, config, keywords, errors=None):
 def _worker_generate_file(args):
     template_path, output_path, products, config, keywords = args
     try:
-        # ★ 加入这一行：确保多进程环境下每个文件的图片随机打乱完全不重复
         random.seed(os.getpid() + int(time.time() * 1000))
         errors, all_rows = [], []
         for p in products:
@@ -344,7 +418,7 @@ def _worker_generate_file(args):
             for c_name, val in row_data.items():
                 c_idx = col_map.get(c_name)
                 if not c_idx:
-                    missing.add(c_name);
+                    missing.add(c_name)
                     continue
                 ws.cell(row=r_idx, column=c_idx, value=val)
 

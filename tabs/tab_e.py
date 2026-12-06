@@ -139,6 +139,12 @@ class TabE(BaseTab):
                         variable=self.translate_var).grid(
             row=5, column=0, sticky="w", pady=3)
 
+        # ★ 新增：多色多尺码模式
+        self.multi_color_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(param_box, text="多色多尺码模式 (多个配色的图片用双换行分隔)",
+                        variable=self.multi_color_var).grid(
+            row=5, column=1, columnspan=2, sticky="w", pady=3)
+
         param_box.columnconfigure(1, weight=1)
 
         # ---------- 按钮区 ----------
@@ -520,6 +526,11 @@ class TabE(BaseTab):
             web_urls = [f"{domain}/{ap_name}/{product}/{img}"
                         for img in images]
 
+            # ★ 判断多色模式，决定拼接符号
+            sep = "\n\n" if getattr(self, "multi_color_var", None) and self.multi_color_var.get() else "\n"
+            web_url_str = sep.join(web_urls)
+            local_url_str = sep.join(local_urls)
+
             chuprice = extract_price(product)
             brand, sizechart, matched = bm.identify(product)
             banma = bm.get_banma(brand)
@@ -868,8 +879,8 @@ class TabE(BaseTab):
                 "nums": idx,
                 "onlymulu": p["onlymulu"],
                 "englishname": p.get("englishname", ""),
-                "local_url": "\n".join(p["local_urls"]),
-                "web_url": "\n".join(p["web_urls"]),
+                "local_url": local_url_str,   # 👈 替换
+                "web_url": web_url_str,       # 👈 替换
                 "rufanyi": rufanyi_map.get(idx, ""),
                 "shoessize": ",".join(sizes),
                 "chuprice": p["chuprice"],
@@ -1240,8 +1251,8 @@ class TabE(BaseTab):
                 "nums": idx,
                 "onlymulu": p["onlymulu"],
                 "englishname": p.get("englishname", ""),
-                "local_url": "\n".join(p["local_urls"]),
-                "web_url": "\n".join(p["web_urls"]),
+                "local_url": local_url_str,   # 👈 替换
+                "web_url": web_url_str,       # 👈 替换
                 "rufanyi": rufanyi_map.get(idx, ""),
                 "shoessize": ",".join(sizes),
                 "chuprice": p["chuprice"],
